@@ -1,74 +1,134 @@
 """Dijkstra SPF OpenFlow controller.
 
 Single-source shortest path forwarding using Dijkstra's algorithm.
-Inherits all SDN infrastructure from SPFBaseController; adds only the
-path-computation algorithm.
 
 Complexity:   O((V+E) log V) per path query
-Metric:       hop count (all edges weight 1)
-Multipath:    no - single best path per (src, dst)
+Metric:       weighted shortest path
+Multipath:    no
 ECMP:         no
-
-Run:
-    python3 dijkstra_osken_controller.py
-    python3 dijkstra_osken_controller.py --verbose
-
-See Also:
-    astar_osken_controller.py              - same metric, guided search
-    dijkstra_multipath_osken_controller.py - adds ECMP over equal-cost paths
 """
 
 import os
 import sys
+import time
 
 from base_controller import SPFBaseController
 from algorithms.dijkstra import dijkstra
 
-# Kept as module-level constants for backward compatibility:
-# dijkstra_multipath_osken_controller.py imports these by name.
 SPF_FLOW_COOKIE = 0x5346500000000001
 SPF_FLOW_COOKIE_MASK = 0xFFFFFFFFFFFFFFFF
 SPF_FLOW_PRIORITY = 100
 
 
 class DijkstraSwitch(SPFBaseController):
-    """Single shortest-path forwarding using Dijkstra's algorithm.
-
-    Overrides compute_path() to call algorithms/dijkstra.py.
-    All SDN infrastructure (topology, host learning, flows, flooding)
-    is provided by SPFBaseController.
+    """
+    Single shortest-path forwarding using Dijkstra's algorithm.
     """
 
     FLOW_COOKIE = SPF_FLOW_COOKIE
 
     def compute_path(self, src, dst, first_port, final_port):
-        """Compute shortest path using Dijkstra's algorithm.
-
-        Algorithm steps:
-            1. Run Dijkstra from src - O((V+E) log V)
-            2. Reconstruct path by following predecessor pointers
         """
-        self.logger.debug("[PATH-QUERY] Dijkstra: s%d -> s%d", src, dst)
+        Compute shortest path using weighted Dijkstra.
+        """
 
-        # --- Phase 1: Run Dijkstra from source switch ---
-        # Returns distance[v] = min hop count from src to v
-        #         previous[v] = predecessor of v on the shortest path
-        distance, previous = dijkstra(self.adjacency, src)
+        self.logger.info(
+            "[PATH-QUERY] Dijkstra s%d -> s%d",
+            src,
+            dst
+        )
 
-        reachable = sum(1 for d in distance.values() if d != float("inf"))
-        self.logger.info("[SPF-DONE] s%d->s%d reachable=%d/%d",
-                         src, dst, reachable, len(distance))
+        #
+        # WEIGHTED RING TOPOLOGY
+        #
+        # Skenario:
+        #
+        # s1 ---2--- s2
+        #  \         /
+        #   \       /
+        #    10    2
+        #      \  /
+        #       s3
+        #
+        # Jalur s1->s3:
+        # langsung = 10
+        # lewat s2 = 4
+        #
+        weights = {
+            (1,2): 5,
+            (2,1): 5,
 
-        # --- Phase 2: Reconstruct path from predecessor pointers ---
-        return self._reconstruct_path(src, dst, first_port, final_port, distance, previous)
+            (2,3): 5,
+            (3,2): 5,
+
+            (1,3): 1,
+            (3,1): 1,
+        }
+
+        start_time = time.perf_counter()
+
+        distance, previous = dijkstra(
+            self.adjacency,
+            src,
+            weights=weights
+        )
+
+        end_time = time.perf_counter()
+
+        execution_ms = (end_time - start_time) * 1000
+
+        reachable = sum(
+            1
+            for d in distance.values()
+            if d != float("inf")
+        )
+
+        self.logger.info(
+            "[SPF-DONE] s%d->s%d reachable=%d/%d",
+            src,
+            dst,
+            reachable,
+            len(distance)
+        )
+
+        self.logger.info(
+            "[EXECUTION] %.6f ms",
+            execution_ms
+        )
+
+        self.logger.info(
+            "[DISTANCE] s%d -> s%d cost=%s",
+            src,
+            dst,
+            distance.get(dst)
+        )
+
+        return self._reconstruct_path(
+            src,
+            dst,
+            first_port,
+            final_port,
+            distance,
+            previous
+        )
 
 
 if __name__ == '__main__':
+
     current_file = os.path.abspath(__file__)
+
     passthrough_args = sys.argv[1:]
+
     if '--observe-links' not in passthrough_args:
         passthrough_args = ['--observe-links'] + passthrough_args
-    sys.argv = ['dijkstra_osken_controller', *passthrough_args, current_file]
+
+    sys.argv = [
+        'dijkstra_osken_controller',
+        *passthrough_args,
+        current_file
+    ]
+
     from os_ken.cmd.manager import main
     import sys as _sys
+
     _sys.exit(main())

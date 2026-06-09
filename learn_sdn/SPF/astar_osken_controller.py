@@ -21,6 +21,7 @@ See Also:
 
 import os
 import sys
+import time
 
 from base_controller import SPFBaseController
 from algorithms.astar import astar, build_reverse_hop_heuristic
@@ -53,39 +54,93 @@ class AStarSwitch(SPFBaseController):
         self.logger.debug("[A*-CACHE] heuristic cache cleared after topology change")
 
     def compute_path(self, src, dst, first_port, final_port):
-        """Compute shortest path using A* with reverse-BFS hop heuristic.
+        """Compute shortest path using A* with reverse-BFS hop heuristic."""
 
-        Algorithm steps:
-            1. Build/reuse heuristic: reverse-BFS from dst gives h(v) for each v
-            2. Run A* guided by h(v) - visits fewer nodes than Dijkstra
-            3. Reconstruct path by following predecessor pointers
-        """
-        self.logger.debug("[PATH-QUERY] A*: s%d -> s%d", src, dst)
+        self.logger.info(
+            "[PATH-QUERY] A* s%d -> s%d",
+            src,
+            dst
+        )
 
-        # --- Phase 1: Get or compute heuristic for this destination ---
-        # h[v] = lower-bound hop distance from v to dst.
-        # Cached per destination; cache cleared on topology change.
+        # --- Phase 1: Get or compute heuristic ---
         if dst not in self.heuristic_hop_cache:
             self.heuristic_hop_cache[dst] = build_reverse_hop_heuristic(
-                self.adjacency, dst
+                self.adjacency,
+                dst
             )
+
             self.logger.debug(
                 "[A*-CACHE] built heuristic for dst=s%d size=%d",
-                dst, len(self.heuristic_hop_cache[dst]),
+                dst,
+                len(self.heuristic_hop_cache[dst])
             )
+
         heuristic = self.heuristic_hop_cache[dst]
 
-        # --- Phase 2: Run A* from src guided by heuristic ---
-        # distance[v] = g(v): actual shortest hop count from src to v
-        # previous[v]:        predecessor on the shortest path
-        distance, previous = astar(self.adjacency, src, dst, heuristic)
+        # --- Phase 2: Run A* ---
+        start_time = time.perf_counter()
 
-        reachable = sum(1 for d in distance.values() if d != float("inf"))
-        self.logger.info("[SPF-DONE] A* s%d->s%d reachable=%d/%d",
-                         src, dst, reachable, len(distance))
+        distance, previous = astar(
+            self.adjacency,
+            src,
+            dst,
+            heuristic
+        )
 
-        # --- Phase 3: Reconstruct path from predecessor pointers ---
-        return self._reconstruct_path(src, dst, first_port, final_port, distance, previous)
+        end_time = time.perf_counter()
+
+        execution_ms = (end_time - start_time) * 1000
+
+        reachable = sum(
+            1
+            for d in distance.values()
+            if d != float("inf")
+        )
+
+        self.logger.info(
+            "[SPF-DONE] A* s%d->s%d reachable=%d/%d",
+            src,
+            dst,
+            reachable,
+            len(distance)
+        )
+
+        self.logger.info(
+            "[EXECUTION] %.6f ms",
+            execution_ms
+        )
+
+        self.logger.info(
+            "[DISTANCE] s%d -> s%d cost=%s",
+            src,
+            dst,
+            distance.get(dst)
+        )
+
+        # --- Build path string ---
+        path_nodes = []
+        current = dst
+
+        while current is not None:
+            path_nodes.append(f"s{current}")
+            current = previous.get(current)
+
+        path_nodes.reverse()
+
+        self.logger.info(
+            "[PATH] %s",
+            " -> ".join(path_nodes)
+        )
+
+        # --- Reconstruct forwarding path ---
+        return self._reconstruct_path(
+            src,
+            dst,
+            first_port,
+            final_port,
+            distance,
+            previous
+    )
 
     def stop(self):
         self.heuristic_hop_cache.clear()

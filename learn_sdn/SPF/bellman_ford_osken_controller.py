@@ -28,6 +28,7 @@ See Also:
 import json
 import os
 import sys
+import time
 
 from base_controller import SPFBaseController
 from algorithms.bellman_ford import bellman_ford
@@ -97,33 +98,81 @@ class BellmanFordSwitch(SPFBaseController):
         return weights
 
     def compute_path(self, src, dst, first_port, final_port):
-        """Compute shortest path using Bellman-Ford edge-relaxation.
 
-        Algorithm steps:
-            1. Initialise distance[src]=0, all others=inf
-            2. Relax all edges V-1 times (guarantees shortest simple paths)
-            3. Vth pass detects negative cycles (logged as warning if found)
-            4. Reconstruct path via predecessor pointers
-        """
-        self.logger.debug("[PATH-QUERY] Bellman-Ford: s%d -> s%d", src, dst)
+        self.logger.info(
+            "[PATH-QUERY] Bellman-Ford s%d -> s%d",
+            src,
+            dst
+        )
 
         weights = self._build_weight_dict()
 
-        # --- Phase 1+2: Relax all edges V-1 times ---
+        start_time = time.perf_counter()
+
         distance, previous, has_neg_cycle = bellman_ford(
-            self.adjacency, src, weights=weights
+            self.adjacency,
+            src,
+            weights=weights
         )
 
-        # --- Phase 3: Report negative cycle (informational) ---
+        end_time = time.perf_counter()
+
         if has_neg_cycle:
-            self.logger.warning("[BF-NEGCYCLE] negative-weight cycle detected in topology!")
+            self.logger.warning(
+                "[BF-NEGCYCLE] negative-weight cycle detected!"
+            )
 
-        reachable = sum(1 for d in distance.values() if d != float("inf"))
-        self.logger.info("[SPF-DONE] BF s%d->s%d reachable=%d/%d",
-                         src, dst, reachable, len(distance))
+        reachable = sum(
+            1 for d in distance.values()
+            if d != float("inf")
+        )
 
-        # --- Phase 4: Reconstruct path ---
-        return self._reconstruct_path(src, dst, first_port, final_port, distance, previous)
+        self.logger.info(
+            "[SPF-DONE] BF s%d->s%d reachable=%d/%d",
+            src,
+            dst,
+            reachable,
+            len(distance)
+        )
+
+        self.logger.info(
+            "[EXECUTION] %.6f ms",
+            (end_time - start_time) * 1000
+        )
+
+        self.logger.info(
+            "[DISTANCE] s%d -> s%d cost=%s",
+            src,
+            dst,
+            distance.get(dst)
+        )
+
+        #
+        # Reconstruct path for logging
+        #
+        path_nodes = []
+        current = dst
+
+        while current is not None:
+            path_nodes.append(current)
+            current = previous.get(current)
+
+        path_nodes.reverse()
+
+        if path_nodes and path_nodes[0] == src:
+            self.logger.info(
+                "[PATH] %s",
+                " -> ".join(f"s{x}" for x in path_nodes)
+            )
+
+        return self._reconstruct_path(
+            src,
+            dst,
+            first_port,
+            final_port,
+            distance,
+            previous
+    )
 
 
 if __name__ == '__main__':
